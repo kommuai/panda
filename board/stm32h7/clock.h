@@ -26,6 +26,10 @@ typedef enum {
 // TODO: find a better way to distinguish between H725 (using SMPS) and H723 (lacking SMPS)
 // The package will do for now, since we have only used TFBGA100 for H723
 static PackageSMPSType get_package_smps_type(void) {
+#if defined(PANDA_KA2_USE_LDO)
+  // KA2's board power design requires LDO despite the STM32 package supporting SMPS.
+  return PACKAGE_WITHOUT_SMPS;
+#else
   PackageSMPSType ret;
   RCC->APB4ENR |= RCC_APB4ENR_SYSCFGEN; // make sure SYSCFG clock is enabled. does seem to read fine without too though
 
@@ -43,6 +47,7 @@ static PackageSMPSType get_package_smps_type(void) {
       ret = PACKAGE_UNKNOWN;
   }
   return ret;
+#endif
 }
 
 void clock_init(void) {
