@@ -28,7 +28,17 @@ static void kedua_enable_can_transceiver(uint8_t transceiver, bool enabled) {
 }
 
 static void kedua_set_bootkick(BootState state) {
-  set_gpio_output(GPIOC, 2, state == BOOT_BOOTKICK);
+  // PC2 / STM32_PWRON_H is active-high: it must stay asserted while the RK3588 SOM runs.
+  // Comma BOOT_STANDBY releases bootkick on cuatro/tres; on KA2 that drives PC2 low and
+  // disables VCC4V0_CORE (4 V core stays at 0 V).
+  set_gpio_output(GPIOC, 2, true);
+
+  // PC0 is the optional SOM hardware reset line.
+  if (state == BOOT_RESET) {
+    set_gpio_output(GPIOC, 0, true);
+  } else {
+    set_gpio_output(GPIOC, 0, false);
+  }
 }
 
 static void kedua_set_ir_power(uint8_t percentage) {
@@ -160,6 +170,9 @@ static void kedua_init(void) {
 
   // Set normal CAN mode
   kedua_set_can_mode(CAN_MODE_NORMAL);
+
+  set_gpio_output(GPIOC, 0, false);
+  kedua_set_bootkick(BOOT_BOOTKICK);
 }
 
 static harness_configuration kedua_harness_config = {

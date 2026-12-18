@@ -27,6 +27,11 @@ void detect_board_type(void) {
   // KA2 internal panda is Kedua; no ID straps on this board.
   hw_type = HW_TYPE_KEDUA;
   current_board = &board_kedua;
+  // early_gpio_float() ran before detect; assert PWRON immediately so VCC4V0_CORE stays up.
+  set_gpio_output_type(GPIOC, 2, OUTPUT_TYPE_PUSH_PULL);
+  set_gpio_pullup(GPIOC, 2, PULL_NONE);
+  set_gpio_mode(GPIOC, 2, MODE_OUTPUT);
+  set_gpio_output(GPIOC, 2, true);
   return;
 #endif
   // On STM32H7 pandas, we use two different sets of pins.
