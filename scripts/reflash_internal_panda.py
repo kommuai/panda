@@ -16,6 +16,7 @@ CANFD_DEVICE = "fea60000.can"
 CANFD_DRIVER = "/sys/bus/platform/drivers/rockchip_canfd"
 GPIO_ROOT = "/sys/class/gpio"
 RK3588_IOMUX_PAGE = 0xfd5f8000
+RK3588_GPIO4_A7_IOMUX_OFFSET = 0x84
 RK3588_GPIO4_B2_IOMUX_OFFSET = 0x88
 
 
@@ -74,21 +75,38 @@ def gpio_restore(pin, snapshot):
       f.write(direction)
 
 
-def set_nrst_gpio_mux():
+def read_gpio4_mux(offset, shift):
+  fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+  try:
+    with mmap.mmap(fd, 4096, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ,
+                   offset=RK3588_IOMUX_PAGE) as mm:
+      value = struct.unpack_from("<I", mm, offset)[0]
+  finally:
+    os.close(fd)
+  return value, (value >> shift) & 0x0f
+
+
+def set_gpio4_b2_mux(mux):
   fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
   try:
     with mmap.mmap(fd, 4096, flags=mmap.MAP_SHARED,
                    prot=mmap.PROT_READ | mmap.PROT_WRITE,
                    offset=RK3588_IOMUX_PAGE) as mm:
-      # Rockchip hiword mask: clear GPIO4_B2 mux bits [11:8] to select GPIO.
-      struct.pack_into("<I", mm, RK3588_GPIO4_B2_IOMUX_OFFSET, 0x0f000000)
+      # Rockchip hiword mask writes the GPIO4_B2 mux field [11:8].
+      word = 0x0f000000 | ((mux & 0x0f) << 8)
+      struct.pack_into("<I", mm, RK3588_GPIO4_B2_IOMUX_OFFSET, word)
       value = struct.unpack_from("<I", mm, RK3588_GPIO4_B2_IOMUX_OFFSET)[0]
   finally:
     os.close(fd)
+  actual = (value >> 8) & 0x0f
+  if actual != mux:
+    raise RuntimeError(f"GPIO4_B2 IOMUX mismatch: expected {mux}, got {actual}")
+  return actual
 
-  if value & 0x0f00:
-    raise RuntimeError(f"GPIO4_B2 IOMUX did not select GPIO: {value:#010x}")
-  print(f"GPIO4_B2 IOMUX set to GPIO ({value:#010x})")
+
+def set_nrst_gpio_mux():
+  value = set_gpio4_b2_mux(0)
+  print(f"GPIO4_B2 IOMUX set to GPIO (mux={value})")
 
 
 def canfd_is_bound():
@@ -139,67 +157,91 @@ def ensure_root():
   if sudo is None:
     raise RuntimeError("Root access is required; run this script with sudo")
   print("Re-running with sudo for GPIO and IOMUX access")
-  os.execv(sudo, [sudo, sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+  os.execv(sudo, [sudo, "-n", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
 def main():
-  parser = argparse.ArgumentParser(description="Reflash the internal Panda via STM32 ROM DFU.")
+  parser = argparse.ArgumentParser(description="Control the internal Panda through STM32 ROM DFU.")
   parser.add_argument("--dfu-only", action="store_true",
                       help="enter STM32 ROM DFU and verify enumeration without flashing")
+  parser.add_argument("--start-bootstub-only", action="store_true",
+                      help="hold BOOT0 low and pulse NRST once to start the verified bootstub")
+  parser.add_argument("--boot0-low-only", action="store_true",
+                      help="hold BOOT0 low without resetting the Panda")
   parser.add_argument("--spi-only", action="store_true",
-                      help="KA2: flash app over SPI from bootstub (no SoC NRST/BOOT0; RK3588 stays up)")
+                      help="legacy manual app flash over SPI; not used by KA2 pandad")
   args = parser.parse_args()
 
+  modes = sum((args.dfu_only, args.start_bootstub_only, args.boot0_low_only, args.spi_only))
+  if modes > 1:
+    raise RuntimeError("reset/flash modes are mutually exclusive")
   if args.spi_only:
-    if args.dfu_only:
-      raise RuntimeError("--spi-only and --dfu-only are mutually exclusive")
     flash_app_spi_only()
     return
 
   ensure_root()
-
-  if not args.dfu_only:
+  if not args.dfu_only and not args.start_bootstub_only and not args.boot0_low_only:
     from panda import Panda, PandaDFU
 
+  # BOOT0 is GPIO4_A7, already muxed to GPIO on KA2. Refuse to write another
+  # mux field speculatively if this board does not match the verified wiring.
+  _, boot0_mux = read_gpio4_mux(RK3588_GPIO4_A7_IOMUX_OFFSET, 12)
+  if boot0_mux != 0:
+    raise RuntimeError(f"GPIO4_A7/BOOT0 is not muxed to GPIO (mux={boot0_mux})")
+  if args.boot0_low_only:
+    gpio_init(STM32_BOOT0_GPIO, initial_high=False)
+    gpio_set(STM32_BOOT0_GPIO, False)
+    print(f"BOOT0 GPIO {STM32_BOOT0_GPIO} held low", flush=True)
+    return
   boot0_snapshot = gpio_snapshot(STM32_BOOT0_GPIO)
   nrst_snapshot = gpio_snapshot(STM32_NRST_GPIO)
   canfd_was_bound = canfd_is_bound()
+  _, b2_mux = read_gpio4_mux(RK3588_GPIO4_B2_IOMUX_OFFSET, 8)
 
   try:
-    # GPIO4_B2 is also CAN1 RX on KA2; release the CAN pinmux so it can drive NRST.
+    # GPIO4_B2 is also CAN1 RX on KA2; release CAN before using it for NRST.
     set_canfd_bound(False)
     set_nrst_gpio_mux()
-
     gpio_init(STM32_NRST_GPIO, initial_high=True)
-    gpio_init(STM32_BOOT0_GPIO, initial_high=False)
-
-    print(f"BOOT0 GPIO {STM32_BOOT0_GPIO} high; pulsing NRST GPIO {STM32_NRST_GPIO}")
-    gpio_set(STM32_BOOT0_GPIO, True)
+    boot0_high = not args.start_bootstub_only
+    gpio_init(STM32_BOOT0_GPIO, initial_high=boot0_high)
+    gpio_set(STM32_BOOT0_GPIO, boot0_high)
+    print(f"BOOT0 GPIO {STM32_BOOT0_GPIO} {'high' if boot0_high else 'low'}; pulsing NRST GPIO {STM32_NRST_GPIO}",
+          flush=True)
     time.sleep(0.5)
     gpio_set(STM32_NRST_GPIO, False)
     time.sleep(0.5)
     gpio_set(STM32_NRST_GPIO, True)
 
+    if args.start_bootstub_only:
+      print("BOOT0-low NRST pulse completed once; bootstub may now start", flush=True)
+      return
+
     dfu_device = wait_for_dfu(10)
     if not dfu_device:
       raise RuntimeError("STM32 ROM USB DFU did not enumerate (0483:df11)")
-    print(f"STM32 ROM USB DFU enumerated: {dfu_device}")
-
+    print(f"STM32 ROM USB DFU enumerated: {dfu_device}", flush=True)
     if args.dfu_only:
-      print("DFU-only requested; leaving firmware unchanged")
+      print("DFU-only requested; leaving firmware unchanged", flush=True)
       return
 
-    # BOOT0 has already been sampled by the ROM; lower it for the post-flash boot.
+    with PandaDFU(None) as dfu:
+      dfu.recover()
+    if not wait_for_dfu(5):
+      raise RuntimeError("ROM DFU disappeared after PandaDFU.recover")
+    # GO does not leave ROM DFU on this KA2. Boot0 was sampled by ROM; restart
+    # once with BOOT0 low so the newly written bootstub executes.
     gpio_set(STM32_BOOT0_GPIO, False)
-
-    print("flashing bootstub")
-    PandaDFU(None).recover()
-
-    print("flashing app")
-    assert Panda.wait_for_panda(None, 10)
-    p = Panda()
-    assert p.bootstub
-    p.flash()
+    time.sleep(0.1)
+    gpio_set(STM32_NRST_GPIO, False)
+    time.sleep(0.5)
+    gpio_set(STM32_NRST_GPIO, True)
+    if not Panda.wait_for_panda(None, 10):
+      raise RuntimeError("Panda bootstub did not enumerate after NRST")
+    with Panda(cli=False) as p:
+      if not p.bootstub:
+        raise RuntimeError("Panda did not enter bootstub after NRST")
+      p.flash()
   finally:
     try:
       gpio_restore(STM32_BOOT0_GPIO, boot0_snapshot)
@@ -207,7 +249,10 @@ def main():
       try:
         gpio_restore(STM32_NRST_GPIO, nrst_snapshot)
       finally:
-        set_canfd_bound(canfd_was_bound)
+        try:
+          set_gpio4_b2_mux(b2_mux)
+        finally:
+          set_canfd_bound(canfd_was_bound)
 
 
 if __name__ == "__main__":
