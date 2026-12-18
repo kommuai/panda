@@ -11,7 +11,7 @@ void bootkick_tick(bool ignition, bool recent_heartbeat) {
   // the RK3588 in a loop. Hold PWRON only; camera branch never ran this reset path.
   if (hw_type == HW_TYPE_KEDUA) {
     current_board->set_bootkick(BOOT_BOOTKICK);
-  return;
+    return;
   }
 
   static uint8_t waiting_to_boot_countdown = 0;

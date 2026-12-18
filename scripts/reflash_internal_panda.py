@@ -115,6 +115,23 @@ def wait_for_dfu(timeout):
   return None
 
 
+
+def flash_app_spi_only():
+  """Flash signed app over SPI while MCU is already in bootstub. No SoC GPIO."""
+  from panda import Panda
+  print("KA2 SPI-only: flashing app (bootstub must already be correct)")
+  assert Panda.wait_for_panda(None, 10), "internal panda not visible on SPI"
+  p = Panda()
+  if not p.bootstub:
+    raise RuntimeError(
+      "MCU is not in bootstub — use full DFU reflash only for recovery "
+      "(expect RK3588 reboot); normal updates use --spi-only from bootstub."
+    )
+  print(f"bootstub OK, git {p.get_version()}")
+  p.flash()
+  print("SPI app flash done; MCU will reset into app")
+
+
 def ensure_root():
   if os.geteuid() == 0:
     return
@@ -129,7 +146,16 @@ def main():
   parser = argparse.ArgumentParser(description="Reflash the internal Panda via STM32 ROM DFU.")
   parser.add_argument("--dfu-only", action="store_true",
                       help="enter STM32 ROM DFU and verify enumeration without flashing")
+  parser.add_argument("--spi-only", action="store_true",
+                      help="KA2: flash app over SPI from bootstub (no SoC NRST/BOOT0; RK3588 stays up)")
   args = parser.parse_args()
+
+  if args.spi_only:
+    if args.dfu_only:
+      raise RuntimeError("--spi-only and --dfu-only are mutually exclusive")
+    flash_app_spi_only()
+    return
+
   ensure_root()
 
   if not args.dfu_only:
