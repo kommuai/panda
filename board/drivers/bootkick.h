@@ -6,6 +6,14 @@
 bool bootkick_reset_triggered = false;
 
 void bootkick_tick(bool ignition, bool recent_heartbeat) {
+  // KA2 Kedua: comma's QDL/recovery reset state machine uses read_som_gpio(), which Kedua
+  // does not implement (always false). That spuriously triggers BOOT_RESET on PC0 and reboots
+  // the RK3588 in a loop. Hold PWRON only; camera branch never ran this reset path.
+  if (hw_type == HW_TYPE_KEDUA) {
+    current_board->set_bootkick(BOOT_BOOTKICK);
+  return;
+  }
+
   static uint8_t waiting_to_boot_countdown = 0;
   static uint8_t boot_reset_countdown = 0;
   static uint8_t bootkick_harness_status_prev = HARNESS_STATUS_NC;
