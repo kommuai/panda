@@ -7,26 +7,32 @@ bool bootkick_reset_triggered = false;
 
 #if defined(PANDA_KA2_USE_LDO)
 
-// KA2 Kedua: Kommu camera-branch bootkick (06f878ae). No comma QDL recovery / BOOT_RESET FSM.
+// KA2 Kedua: bootkick presses the RK806 power key; keep each press bounded.
 void bootkick_tick(bool ignition, bool recent_heartbeat) {
   static bool bootkick_ign_prev = false;
   static BootState boot_state = BOOT_BOOTKICK;
   static uint8_t bootkick_harness_status_prev = HARNESS_STATUS_NC;
   static uint8_t boot_counter = 0U;
+  static uint8_t bootkick_ticks_remaining = 2U;
 
   const bool harness_inserted = (harness.status != bootkick_harness_status_prev) && (harness.status != HARNESS_STATUS_NC);
+  const bool bootkick_event = (ignition && !bootkick_ign_prev) || harness_inserted;
   boot_counter = (boot_counter < UINT8_MAX) ? (uint8_t)(boot_counter + 1U) : UINT8_MAX;
 
   if (recent_heartbeat) {
-    // disable bootkick once openpilot is up
+    // release the power key as soon as openpilot responds
     boot_state = BOOT_STANDBY;
-  } else if ((ignition && !bootkick_ign_prev) || harness_inserted) {
-    // bootkick on rising edge of ignition or harness insertion
-    // dont allow BOOTKICK for the first 25s
-    if (boot_counter > 25U) {
-      boot_state = BOOT_BOOTKICK;
+    bootkick_ticks_remaining = 0U;
+  } else if (bootkick_event && (boot_counter > 25U)) {
+    // ignition or harness insertion starts a two-tick maximum press
+    boot_state = BOOT_BOOTKICK;
+    bootkick_ticks_remaining = 2U;
+  } else if (bootkick_ticks_remaining > 0U) {
+    // startup begins with a one-second press; later presses last at most two seconds
+    bootkick_ticks_remaining--;
+    if (bootkick_ticks_remaining == 0U) {
+      boot_state = BOOT_STANDBY;
     }
-  } else {
   }
 
   bootkick_ign_prev = ignition;

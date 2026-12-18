@@ -29,10 +29,6 @@ static void jump_to_bootloader(void) {
 }
 
 void early_initialization(void) {
-#if defined(PANDA_KA2_USE_LDO)
-  ka2_hold_pwron_pin();
-#endif
-
   // Reset global critical depth
   disable_interrupts();
   global_critical_depth = 0;
@@ -56,9 +52,6 @@ void early_initialization(void) {
 
   // setup interrupt table
   register_set(&(SCB->VTOR), (uint32_t)&g_pfnVectors, SCB_VTOR_TBLOFF_Msk);
-
-  // KA2: assert PWRON before floating other pins
-  ka2_hold_pwron_pin();
 
   // early GPIOs float everything
   early_gpio_float();

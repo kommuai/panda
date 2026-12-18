@@ -89,36 +89,13 @@ separate IRQs for RX and TX.
 #include "board/drivers/spi.h"
 #include "board/stm32h7/llspi.h"
 
-void ka2_hold_pwron_pin(void) {
-#if defined(PANDA_KA2_USE_LDO)
-  // PC2 / STM32_PWRON_H: VCC4V0_CORE drops if this floats low; PMIC may latch off until 12V cycle.
-  RCC->AHB4ENR |= RCC_AHB4ENR_GPIOCEN;
-  register_set(&(GPIOC->MODER), GPIO_MODER_MODE2_0, GPIO_MODER_MODE2_Msk);
-  register_set(&(GPIOC->OTYPER), 0, GPIO_OTYPER_OT2);
-  register_set_bits(&(GPIOC->ODR), (1U << 2));
-#endif
-}
-
 void early_gpio_float(void) {
   RCC->AHB4ENR = RCC_AHB4ENR_GPIOAEN | RCC_AHB4ENR_GPIOBEN | RCC_AHB4ENR_GPIOCEN | RCC_AHB4ENR_GPIODEN | RCC_AHB4ENR_GPIOEEN | RCC_AHB4ENR_GPIOFEN | RCC_AHB4ENR_GPIOGEN | RCC_AHB4ENR_GPIOHEN;
   GPIOA->MODER = 0xAB000000U; GPIOB->MODER = 0;
-#if defined(PANDA_KA2_USE_LDO)
-  /* PC2 / STM32_PWRON_H must never be floated — PMIC latches VCC4V0_CORE off. */
-  GPIOC->MODER = GPIO_MODER_MODE2_0;
-  GPIOC->ODR = (1U << 2);
-#else
   GPIOC->MODER = 0;
-#endif
   GPIOD->MODER = 0; GPIOE->MODER = 0; GPIOF->MODER = 0; GPIOG->MODER = 0; GPIOH->MODER = 0;
-  GPIOA->ODR = 0; GPIOB->ODR = 0;
-#if !defined(PANDA_KA2_USE_LDO)
-  GPIOC->ODR = 0;
-#endif
-  GPIOD->ODR = 0; GPIOE->ODR = 0; GPIOF->ODR = 0; GPIOG->ODR = 0; GPIOH->ODR = 0;
+  GPIOA->ODR = 0; GPIOB->ODR = 0; GPIOC->ODR = 0; GPIOD->ODR = 0; GPIOE->ODR = 0; GPIOF->ODR = 0; GPIOG->ODR = 0; GPIOH->ODR = 0;
   GPIOA->PUPDR = 0; GPIOB->PUPDR = 0; GPIOC->PUPDR = 0; GPIOD->PUPDR = 0; GPIOE->PUPDR = 0; GPIOF->PUPDR = 0; GPIOG->PUPDR = 0; GPIOH->PUPDR = 0;
-#if defined(PANDA_KA2_USE_LDO)
-  ka2_hold_pwron_pin();
-#endif
 }
 
 #endif  // BOARD_STM32H7_STM32H7_CONFIG_H
