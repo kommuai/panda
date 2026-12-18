@@ -29,6 +29,10 @@ static void jump_to_bootloader(void) {
 }
 
 void early_initialization(void) {
+#if defined(PANDA_KA2_USE_LDO)
+  ka2_hold_pwron_pin();
+#endif
+
   // Reset global critical depth
   disable_interrupts();
   global_critical_depth = 0;
