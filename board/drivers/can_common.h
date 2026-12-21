@@ -129,10 +129,18 @@ void can_init_all(void) {
 }
 
 void can_set_orientation(bool flipped) {
+#if defined(PANDA_KA2_USE_LDO)
+  // Kedua: flip OBD vs radar/camera buses only.
+  bus_config[1].bus_lookup = flipped ? 2U : 1U;
+  bus_config[1].can_num_lookup = flipped ? 2U : 1U;
+  bus_config[2].bus_lookup = flipped ? 1U : 2U;
+  bus_config[2].can_num_lookup = flipped ? 1U : 2U;
+#else
   bus_config[0].bus_lookup = flipped ? 2U : 0U;
   bus_config[0].can_num_lookup = flipped ? 2U : 0U;
   bus_config[2].bus_lookup = flipped ? 0U : 2U;
   bus_config[2].can_num_lookup = flipped ? 0U : 2U;
+#endif
 }
 
 bool can_tx_check_min_slots_free(uint32_t min) {

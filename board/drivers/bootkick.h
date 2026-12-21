@@ -5,6 +5,44 @@
 
 bool bootkick_reset_triggered = false;
 
+#if defined(PANDA_KA2_USE_LDO)
+
+// KA2 Kedua: bootkick presses the RK806 power key; keep each press bounded.
+void bootkick_tick(bool ignition, bool recent_heartbeat) {
+  static bool bootkick_ign_prev = false;
+  static BootState boot_state = BOOT_BOOTKICK;
+  static uint8_t bootkick_harness_status_prev = HARNESS_STATUS_NC;
+  static uint8_t boot_counter = 0U;
+  static uint8_t bootkick_ticks_remaining = 2U;
+
+  const bool harness_inserted = (harness.status != bootkick_harness_status_prev) && (harness.status != HARNESS_STATUS_NC);
+  const bool bootkick_event = (ignition && !bootkick_ign_prev) || harness_inserted;
+  boot_counter = (boot_counter < UINT8_MAX) ? (uint8_t)(boot_counter + 1U) : UINT8_MAX;
+
+  if (recent_heartbeat) {
+    // release the power key as soon as openpilot responds
+    boot_state = BOOT_STANDBY;
+    bootkick_ticks_remaining = 0U;
+  } else if (bootkick_event && (boot_counter > 25U)) {
+    // ignition or harness insertion starts a two-tick maximum press
+    boot_state = BOOT_BOOTKICK;
+    bootkick_ticks_remaining = 2U;
+  } else if (bootkick_ticks_remaining > 0U) {
+    // startup begins with a one-second press; later presses last at most two seconds
+    bootkick_ticks_remaining--;
+    if (bootkick_ticks_remaining == 0U) {
+      boot_state = BOOT_STANDBY;
+    }
+  }
+
+  bootkick_ign_prev = ignition;
+  bootkick_harness_status_prev = harness.status;
+  current_board->set_bootkick(boot_state);
+}
+
+#else
+
+// comma cuatro / tres: SOM QDL recovery bootkick
 void bootkick_tick(bool ignition, bool recent_heartbeat) {
   static uint8_t waiting_to_boot_countdown = 0;
   static uint8_t boot_reset_countdown = 0;
@@ -15,22 +53,12 @@ void bootkick_tick(bool ignition, bool recent_heartbeat) {
   const bool harness_inserted = (harness.status != bootkick_harness_status_prev) && (harness.status != HARNESS_STATUS_NC);
 
   if ((ignition && !bootkick_ign_prev) || harness_inserted) {
-    // bootkick on rising edge of ignition or harness insertion
     boot_state = BOOT_BOOTKICK;
   } else if (recent_heartbeat) {
-    // disable bootkick once openpilot is up
     boot_state = BOOT_STANDBY;
   } else {
-
   }
 
-  /*
-    Ensure SOM boots in case it goes into QDL mode. Reset behavior:
-    * shouldn't trigger on the first boot after power-on
-    * only try reset once per bootkick, i.e. don't keep trying until booted
-    * only try once per panda boot, since openpilot will reset panda on startup
-    * once BOOT_RESET is triggered, it stays until countdown is finished
-  */
   if (!bootkick_reset_triggered && (boot_state == BOOT_BOOTKICK) && (boot_state_prev == BOOT_STANDBY)) {
     waiting_to_boot_countdown = 20U;
   }
@@ -38,14 +66,12 @@ void bootkick_tick(bool ignition, bool recent_heartbeat) {
     if (current_board->read_som_gpio() || (boot_state != BOOT_BOOTKICK)) {
       waiting_to_boot_countdown = 0U;
     } else {
-      // try a reset
       if (waiting_to_boot_countdown == 1U) {
         boot_reset_countdown = 5U;
       }
     }
   }
 
-  // handle reset state
   if (boot_reset_countdown > 0U) {
     boot_state = BOOT_RESET;
     bootkick_reset_triggered = true;
@@ -55,7 +81,6 @@ void bootkick_tick(bool ignition, bool recent_heartbeat) {
     }
   }
 
-  // update state
   bootkick_ign_prev = ignition;
   bootkick_harness_status_prev = harness.status;
   if (waiting_to_boot_countdown > 0U) {
@@ -66,5 +91,7 @@ void bootkick_tick(bool ignition, bool recent_heartbeat) {
   }
   current_board->set_bootkick(boot_state);
 }
+
+#endif
 
 #endif  // BOARD_DRIVERS_BOOTKICK_H

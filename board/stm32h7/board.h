@@ -19,9 +19,16 @@
 #include "board/boards/red.h"
 #include "board/boards/tres.h"
 #include "board/boards/cuatro.h"
+#include "board/boards/kedua.h"
 
 
 void detect_board_type(void) {
+#if defined(PANDA_KA2_USE_LDO)
+  // KA2 internal panda is Kedua; no ID straps on this board.
+  hw_type = HW_TYPE_KEDUA;
+  current_board = &board_kedua;
+  return;
+#endif
   // On STM32H7 pandas, we use two different sets of pins.
   const uint8_t id1 = detect_with_pull(GPIOF, 7, PULL_UP) |
                      (detect_with_pull(GPIOF, 8, PULL_UP) << 1U) |
