@@ -25,6 +25,16 @@ void set_intercept_relay(bool intercept, bool ignition_relay) {
   // wait until we're not reading the analog voltages anymore
   while (harness.sbu_adc_lock) {}
 
+#if defined(PANDA_KA2_USE_LDO)
+  // Kedua shares PC4/PC5 between SBU sense and the intercept relay.
+  // The working KA2 panda drove only the orientation-selected pin, push-pull, active high.
+  UNUSED(ignition_relay);
+  if (harness.status == HARNESS_STATUS_NORMAL) {
+    set_gpio_output(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, drive_relay);
+  } else {
+    set_gpio_output(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, drive_relay);
+  }
+#else
   if (harness.status == HARNESS_STATUS_NORMAL) {
     set_gpio_output(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, !ignition_relay);
     set_gpio_output(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, !drive_relay);
@@ -32,6 +42,7 @@ void set_intercept_relay(bool intercept, bool ignition_relay) {
     set_gpio_output(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, !drive_relay);
     set_gpio_output(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, !ignition_relay);
   }
+#endif
 
   if (!(drive_relay || ignition_relay)) {
     harness.relay_driven = false;
@@ -39,12 +50,14 @@ void set_intercept_relay(bool intercept, bool ignition_relay) {
 }
 
 // pins go analog in stop mode
+#if !defined(PANDA_KA2_USE_LDO)
 static bool relay_pin_mismatch(const GPIO_TypeDef *GPIO, unsigned int pin) {
   bool is_output = ((GPIO->MODER >> (pin * 2U)) & 3U) == (uint32_t)MODE_OUTPUT;
   bool driven = (GPIO->ODR & (1UL << pin)) != 0U;
   bool read = get_gpio_input(GPIO, pin) != 0;
   return is_output && (driven != read);
 }
+#endif
 
 bool harness_check_ignition(void) {
   bool ret = false;
@@ -67,8 +80,10 @@ bool harness_check_ignition(void) {
 
 static uint8_t harness_detect_orientation(void) {
   uint8_t ret = harness.status;
+#ifndef BOOTSTUB
   static uint32_t adc_mismatches = 0U;
   static uint16_t sbu1_adc2_mV = 0U;
+#endif
 
   #ifndef BOOTSTUB
   // We can't detect orientation if the relay is being driven
@@ -79,6 +94,12 @@ static uint8_t harness_detect_orientation(void) {
 
     harness.sbu1_voltage_mV = adc_get_mV(&current_board->harness_config->adc_signal_SBU1);
     harness.sbu2_voltage_mV = adc_get_mV(&current_board->harness_config->adc_signal_SBU2);
+#if defined(PANDA_KA2_USE_LDO)
+    // GitHub Kedua harness detect uses avdd/10 and does not run the comma ADC2 cross-check.
+    uint16_t detection_threshold = current_board->avdd_mV / 10U;
+    UNUSED(adc_mismatches);
+    UNUSED(sbu1_adc2_mV);
+#else
     uint16_t detection_threshold = current_board->avdd_mV / 2U;
 
     // ADC_SM_4: SBU1 is on ADC1 and ADC2
@@ -91,6 +112,7 @@ static uint8_t harness_detect_orientation(void) {
       #endif
       adc_mismatches = (ABS((int32_t)harness.sbu1_voltage_mV - (int32_t)sbu1_adc2_mV) <= 100) ? 0U : (adc_mismatches + 1U);
     }
+#endif
 
     // Detect connection and orientation
     if((harness.sbu1_voltage_mV < detection_threshold) || (harness.sbu2_voltage_mV < detection_threshold)){
@@ -113,10 +135,12 @@ static uint8_t harness_detect_orientation(void) {
   }
   #endif
 
+#if !defined(PANDA_KA2_USE_LDO)
   // after the ADC lock, the safe state drives the relay
   if (adc_mismatches >= 8U) {
     fault_occurred_value(FAULT_ADC, ((uint32_t)harness.sbu1_voltage_mV << 16) | sbu1_adc2_mV);
   }
+#endif
 
   return ret;
 }
@@ -124,6 +148,7 @@ static uint8_t harness_detect_orientation(void) {
 void harness_tick(void) {
   harness.status = harness_detect_orientation();
 
+#if !defined(PANDA_KA2_USE_LDO)
   // GPIO_SM_2: relay pins read back what is driven, one tick of slack for switching
   static uint32_t relay_mismatches = 0U;
   const harness_configuration *cfg = current_board->harness_config;
@@ -136,14 +161,23 @@ void harness_tick(void) {
   if (relay_mismatches >= 2U) {
     fault_occurred(FAULT_OUTPUT_READBACK);
   }
+#endif
 }
 
 void harness_init(void) {
   // init OBD_SBUx_RELAY
+#if defined(PANDA_KA2_USE_LDO)
+  // Keep Kedua relay pins push-pull, matching kedua_init() and the working KA2 panda.
+  set_gpio_output_type(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, OUTPUT_TYPE_PUSH_PULL);
+  set_gpio_output_type(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, OUTPUT_TYPE_PUSH_PULL);
+  set_gpio_output(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, 0);
+  set_gpio_output(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, 0);
+#else
   set_gpio_output_type(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, OUTPUT_TYPE_OPEN_DRAIN);
   set_gpio_output_type(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, OUTPUT_TYPE_OPEN_DRAIN);
   set_gpio_output(current_board->harness_config->GPIO_relay_SBU1, current_board->harness_config->pin_relay_SBU1, 1);
   set_gpio_output(current_board->harness_config->GPIO_relay_SBU2, current_board->harness_config->pin_relay_SBU2, 1);
+#endif
 
   // detect initial orientation
   harness.status = harness_detect_orientation();
