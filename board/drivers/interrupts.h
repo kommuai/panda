@@ -73,7 +73,8 @@ void handle_interrupt(IRQn_Type irq_type){
   interrupts[irq_type].handler();
 
   // Check that the interrupts don't fire too often
-  if (check_interrupt_rate && (interrupts[irq_type].call_counter > interrupts[irq_type].max_call_rate)) {
+  if (check_interrupt_rate && (interrupts[irq_type].call_counter > interrupts[irq_type].max_call_rate) &&
+      ((faults & interrupts[irq_type].call_rate_fault) == 0U)) {
     fault_occurred(interrupts[irq_type].call_rate_fault);
   }
 
@@ -88,6 +89,10 @@ void handle_interrupt(IRQn_Type irq_type){
 }
 
 static uint32_t interrupt_timer_windows = 0U;
+
+#if defined(PANDA_KA2_USE_LDO) && !defined(BOOTSTUB)
+void interrupt_rate_recovery_tick(void);
+#endif
 
 // Every second
 void interrupt_timer_handler(void) {
@@ -116,6 +121,13 @@ void interrupt_timer_handler(void) {
       interrupts[i].call_rate = interrupts[i].call_counter;
       interrupts[i].call_counter = 0U;
     }
+
+#if defined(PANDA_KA2_USE_LDO) && !defined(BOOTSTUB)
+    // The first window includes boot and is not suitable for recovery.
+    if (interrupt_timer_windows > 1U) {
+      interrupt_rate_recovery_tick();
+    }
+#endif
 
     // Calculate interrupt load
     // The bootstub does not have the FPU enabled, so can't do float operations.

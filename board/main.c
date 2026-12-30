@@ -94,6 +94,33 @@ bool is_car_safety_mode(uint16_t mode) {
          (mode != SAFETY_ELM327);
 }
 
+#if defined(PANDA_KA2_USE_LDO)
+void interrupt_rate_recovery_tick(void) {
+  const uint32_t can_irq_faults = FAULT_INTERRUPT_RATE_CAN_2 | FAULT_INTERRUPT_RATE_CAN_3;
+  bool recovered = false;
+
+  ENTER_CRITICAL();
+  const bool only_can_irq_faults = (fault_status == FAULT_STATUS_TEMPORARY) &&
+                                   ((faults & can_irq_faults) != 0U) && ((faults & ~can_irq_faults) == 0U);
+  const bool safe_state = (safety_setup.current_safety_mode == SAFETY_SILENT) && !safety.controls_allowed &&
+                          !heartbeat_lost && !safety.safety_rx_checks_invalid && (safety_rx_invalid == 0U);
+  const bool clean_window =
+    (interrupts[FDCAN2_IT0_IRQn].call_rate <= interrupts[FDCAN2_IT0_IRQn].max_call_rate) &&
+    (interrupts[FDCAN2_IT1_IRQn].call_rate <= interrupts[FDCAN2_IT1_IRQn].max_call_rate) &&
+    (interrupts[FDCAN3_IT0_IRQn].call_rate <= interrupts[FDCAN3_IT0_IRQn].max_call_rate) &&
+    (interrupts[FDCAN3_IT1_IRQn].call_rate <= interrupts[FDCAN3_IT1_IRQn].max_call_rate);
+
+  if (only_can_irq_faults && safe_state && clean_window) {
+    recovered = fault_recovered_if_only(can_irq_faults);
+  }
+  EXIT_CRITICAL();
+
+  if (recovered) {
+    print("Recovered temporary CAN2/CAN3 interrupt-rate fault\n");
+  }
+}
+#endif
+
 // ***************************** main code *****************************
 
 // called by the startup code
@@ -172,14 +199,21 @@ static void tick_handler(void) {
       // unless we are in power saving mode
       led_set(LED_BLUE, (uptime_cnt & 1U) && power_save_enabled);
 
-      const bool recent_heartbeat = heartbeat_counter == 0U;
+      const bool recent_heartbeat = heartbeat_received;
+      heartbeat_received = false;
 
       // tick drivers at 1Hz
-      // GitHub Kedua: ignore the harness ignition line when safety asks for it,
-      // including the sticky flag so SILENT does not revive a stuck harness line.
-      const bool ignore_harness_for_started = safety_setup.ignore_ignition_line || safety_setup.ignore_ignition_line_sticky;
-      const bool started = (harness_check_ignition() && !ignore_harness_for_started) || ignition_can;
+      const bool ignition_line = harness_check_ignition();
+      if ((safety_setup.current_safety_mode == SAFETY_SILENT) && !ignition_line) {
+        ignore_ignition_line_sticky = false;
+      }
+      const bool ignore_line = ignore_ignition_line || ignore_ignition_line_sticky;
+      const bool started = (ignition_line && !ignore_line) || ignition_can;
+#if defined(PANDA_KA2_USE_LDO)
+      bootkick_tick(ignition_line, ignition_can, recent_heartbeat);
+#else
       bootkick_tick(started, recent_heartbeat);
+#endif
 
       // increase heartbeat counter and cap it at the uint32 limit
       if (heartbeat_counter < UINT32_MAX) {

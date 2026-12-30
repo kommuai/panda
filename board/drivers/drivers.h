@@ -12,7 +12,11 @@
 
 extern bool bootkick_reset_triggered;
 
+#if defined(PANDA_KA2_USE_LDO)
+void bootkick_tick(bool ignition_line, bool ignition_can, bool recent_heartbeat);
+#else
 void bootkick_tick(bool ignition, bool recent_heartbeat);
+#endif
 
 // ******************** can_common ********************
 

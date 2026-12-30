@@ -135,7 +135,7 @@ static uint8_t harness_detect_orientation(void) {
   }
   #endif
 
-#if !defined(PANDA_KA2_USE_LDO)
+#if !defined(PANDA_KA2_USE_LDO) && !defined(BOOTSTUB)
   // after the ADC lock, the safe state drives the relay
   if (adc_mismatches >= 8U) {
     fault_occurred_value(FAULT_ADC, ((uint32_t)harness.sbu1_voltage_mV << 16) | sbu1_adc2_mV);

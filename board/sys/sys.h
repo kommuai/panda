@@ -71,6 +71,7 @@ void fault_occurred_at(uint32_t fault, uint32_t value, const char *site);
 #define FAULT_XSTR(x) FAULT_STR(x)
 #define fault_occurred_value(fault, value) fault_occurred_at((fault), (value), __FILE__ ":" FAULT_XSTR(__LINE__))
 void fault_recovered(uint32_t fault);
+bool fault_recovered_if_only(uint32_t recoverable_faults);
 void fault_safe_state(void);
 
 // ******************** power_saving ********************

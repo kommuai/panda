@@ -7,17 +7,23 @@ uint8_t fault_status = FAULT_STATUS_NONE;
 uint32_t faults = 0U;
 
 void fault_occurred(uint32_t fault) {
+  bool new_fault = false;
+  const bool permanent = (PERMANENT_FAULTS & fault) != 0U;
+  ENTER_CRITICAL();
   if ((faults & fault) == 0U) {
-    if ((PERMANENT_FAULTS & fault) != 0U) {
-      print("Permanent fault occurred: 0x"); puth(fault); print("\n");
-      fault_status = FAULT_STATUS_PERMANENT;
-      fault_safe_state();
-    } else {
-      print("Temporary fault occurred: 0x"); puth(fault); print("\n");
-      fault_status = (fault_status == FAULT_STATUS_PERMANENT) ? FAULT_STATUS_PERMANENT : FAULT_STATUS_TEMPORARY;
-    }
+    new_fault = true;
+    fault_status = permanent ? FAULT_STATUS_PERMANENT :
+                   (fault_status == FAULT_STATUS_PERMANENT ? FAULT_STATUS_PERMANENT : FAULT_STATUS_TEMPORARY);
   }
   faults |= fault;
+  EXIT_CRITICAL();
+
+  if (new_fault) {
+    print(permanent ? "Permanent fault occurred: 0x" : "Temporary fault occurred: 0x"); puth(fault); print("\n");
+    if (permanent) {
+      fault_safe_state();
+    }
+  }
 }
 
 #define FAULT_SITES 32U
@@ -39,11 +45,30 @@ void fault_occurred_at(uint32_t fault, uint32_t value, const char *site) {
 }
 
 void fault_recovered(uint32_t fault) {
-  if ((PERMANENT_FAULTS & fault) == 0U) {
+  const bool permanent = (PERMANENT_FAULTS & fault) != 0U;
+  ENTER_CRITICAL();
+  if (!permanent) {
     faults &= ~fault;
-  } else {
+  }
+  EXIT_CRITICAL();
+  if (permanent) {
     print("Cannot recover from a permanent fault!\n");
   }
+}
+
+bool fault_recovered_if_only(uint32_t recoverable_faults) {
+  bool recovered = false;
+  ENTER_CRITICAL();
+  if ((fault_status == FAULT_STATUS_TEMPORARY) && ((faults & recoverable_faults) != 0U) &&
+      ((faults & ~recoverable_faults) == 0U)) {
+    faults &= ~recoverable_faults;
+    if (faults == 0U) {
+      fault_status = FAULT_STATUS_NONE;
+    }
+    recovered = true;
+  }
+  EXIT_CRITICAL();
+  return recovered;
 }
 
 #endif  // BOARD_SYS_FAULTS_H
