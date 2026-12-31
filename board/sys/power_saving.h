@@ -14,45 +14,68 @@ volatile bool stop_mode_requested = false;
 #endif
 
 void enable_can_transceivers(bool enabled) {
-  // Leave main CAN always on for CAN-based ignition detection
-  uint8_t main_bus = (harness.status == HARNESS_STATUS_FLIPPED) ? 3U : 1U;
+#if defined(PANDA_KA2_USE_LDO)
+  // Kedua MAIN remains on transceiver 1 in either harness orientation.
+  const uint8_t main_bus = 1U;
+#else
+  const uint8_t main_bus = (harness.status == HARNESS_STATUS_FLIPPED) ? 3U : 1U;
+#endif
   for(uint8_t i=1U; i<=4U; i++){
     current_board->enable_can_transceiver(i, (i == main_bus) || enabled);
   }
 }
 
 void set_power_save_state(bool enable) {
-  if (enable != power_save_enabled) {
-    if (enable) {
-      print("enable power savings\n");
-
-      // Disable CAN interrupts
-      if (harness.status == HARNESS_STATUS_FLIPPED) {
-        llcan_irq_disable(cans[0]);
-      } else {
-        llcan_irq_disable(cans[2]);
-      }
-      llcan_irq_disable(cans[1]);
-    } else {
-      print("disable power savings\n");
-
-      if (harness.status == HARNESS_STATUS_FLIPPED) {
-        llcan_irq_enable(cans[0]);
-      } else {
-        llcan_irq_enable(cans[2]);
-      }
-      llcan_irq_enable(cans[1]);
-    }
-
-    enable_can_transceivers(!enable);
-
-    // Switch off IR when in power saving
-    if(enable){
-      current_board->set_ir_power(0U);
-    }
-
-    power_save_enabled = enable;
+  const bool state_changed = enable != power_save_enabled;
+  bool reapply = state_changed;
+#if defined(PANDA_KA2_USE_LDO)
+  static uint8_t previous_harness_status = HARNESS_STATUS_NC;
+  reapply = reapply || (enable && (harness.status != previous_harness_status));
+  previous_harness_status = harness.status;
+#endif
+  if (!reapply) {
+    return;
   }
+
+  if (state_changed) {
+    print(enable ? "enable power savings\n" : "disable power savings\n");
+  }
+
+  if (enable) {
+#if defined(PANDA_KA2_USE_LDO)
+    // Keep FDCAN1 available for Kedua MAIN and CAN ignition detection.
+    llcan_irq_disable(cans[1]);
+    llcan_irq_disable(cans[2]);
+#else
+    if (harness.status == HARNESS_STATUS_FLIPPED) {
+      llcan_irq_disable(cans[0]);
+    } else {
+      llcan_irq_disable(cans[2]);
+    }
+    llcan_irq_disable(cans[1]);
+#endif
+  } else {
+#if defined(PANDA_KA2_USE_LDO)
+    llcan_irq_enable(cans[0]);
+    llcan_irq_enable(cans[1]);
+    llcan_irq_enable(cans[2]);
+#else
+    if (harness.status == HARNESS_STATUS_FLIPPED) {
+      llcan_irq_enable(cans[0]);
+    } else {
+      llcan_irq_enable(cans[2]);
+    }
+    llcan_irq_enable(cans[1]);
+#endif
+  }
+
+  enable_can_transceivers(!enable);
+
+  if (enable && state_changed) {
+    current_board->set_ir_power(0U);
+  }
+
+  power_save_enabled = enable;
 }
 
 static void enter_stop_mode(void) {
@@ -71,9 +94,13 @@ static void enter_stop_mode(void) {
   // init GPIO to lowest power state
   current_board->set_bootkick(BOOT_STANDBY);
   current_board->set_amp_enabled(false);
+#if defined(PANDA_KA2_USE_LDO)
+  enable_can_transceivers(true);
+#else
   for (uint8_t i = 1U; i <= 4U; i++) {
     current_board->enable_can_transceiver(i, false);
   }
+#endif
 
   // disable ADCs
   ADC1->CR &= ~(ADC_CR_ADEN);

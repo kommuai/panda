@@ -8,19 +8,18 @@
 
 // Kedua's MAIN and OBD bus isn't affected by orientation, only RADAR and ADAS needs to flip.
 static void kedua_enable_can_transceiver(uint8_t transceiver, bool enabled) {
-  UNUSED(enabled);
   switch (transceiver) {
     case 1U:
-      set_gpio_output(GPIOG, 11, false);  // CAN3, FDCAN1, MAIN
+      set_gpio_output(GPIOG, 11, !enabled);  // CAN3, FDCAN1, MAIN
       break;
     case 2U:
-      set_gpio_output(GPIOB, 11, false);  // CAN1, FDCAN2, OBD
+      set_gpio_output(GPIOB, 11, !enabled);  // CAN1, FDCAN2, OBD
       break;
     case 3U:
-      set_gpio_output(GPIOD, 7, false);   // CAN4, FDCAN3, CAMERA
+      set_gpio_output(GPIOD, 7, !enabled);   // CAN4, FDCAN3, CAMERA
       break;
     case 4U:
-      set_gpio_output(GPIOB, 10, false);  // CAN2, FDCAN2, RADAR
+      set_gpio_output(GPIOB, 10, !enabled);  // CAN2, FDCAN2, RADAR
       break;
     default:
       break;
@@ -44,34 +43,43 @@ static void kedua_set_ir_power(uint8_t percentage) {
 */
 
 static void kedua_set_can_mode(uint8_t mode) {
+  const bool normal = mode == CAN_MODE_NORMAL;
+  const bool obd = mode == CAN_MODE_OBD_CAN2;
+  if (!normal && !obd) {
+    return;
+  }
+
   kedua_enable_can_transceiver(2U, false);
   kedua_enable_can_transceiver(3U, false);
   kedua_enable_can_transceiver(4U, false);
 
-  switch (mode) {
-    case CAN_MODE_NORMAL:
-    case CAN_MODE_OBD_CAN2:
-      if ((bool)(mode == CAN_MODE_NORMAL)) {
-        // B12,B13: disable normal mode
-        set_gpio_pullup(GPIOB, 12, PULL_NONE);
-        set_gpio_mode(GPIOB, 12, MODE_ANALOG);
+  // Select the FDCAN2 pin pair required by the requested mode.
+  if (normal) {
+    set_gpio_pullup(GPIOB, 12, PULL_NONE);
+    set_gpio_mode(GPIOB, 12, MODE_ANALOG);
+    set_gpio_pullup(GPIOB, 13, PULL_NONE);
+    set_gpio_mode(GPIOB, 13, MODE_ANALOG);
 
-        set_gpio_pullup(GPIOB, 13, PULL_NONE);
-        set_gpio_mode(GPIOB, 13, MODE_ANALOG);
+    set_gpio_pullup(GPIOB, 5, PULL_NONE);
+    set_gpio_alternate(GPIOB, 5, GPIO_AF9_FDCAN2);
+    set_gpio_pullup(GPIOB, 6, PULL_NONE);
+    set_gpio_alternate(GPIOB, 6, GPIO_AF9_FDCAN2);
 
-        // B5,B6: FDCAN2 mode
-        set_gpio_pullup(GPIOB, 5, PULL_NONE);
-        set_gpio_alternate(GPIOB, 5, GPIO_AF9_FDCAN2);
+    kedua_enable_can_transceiver(3U, true);
+    kedua_enable_can_transceiver(4U, true);
+  } else {
+    set_gpio_pullup(GPIOB, 5, PULL_NONE);
+    set_gpio_mode(GPIOB, 5, MODE_ANALOG);
+    set_gpio_pullup(GPIOB, 6, PULL_NONE);
+    set_gpio_mode(GPIOB, 6, MODE_ANALOG);
 
-        set_gpio_pullup(GPIOB, 6, PULL_NONE);
-        set_gpio_alternate(GPIOB, 6, GPIO_AF9_FDCAN2);
+    set_gpio_pullup(GPIOB, 12, PULL_NONE);
+    set_gpio_alternate(GPIOB, 12, GPIO_AF9_FDCAN2);
+    set_gpio_pullup(GPIOB, 13, PULL_NONE);
+    set_gpio_alternate(GPIOB, 13, GPIO_AF9_FDCAN2);
 
-        kedua_enable_can_transceiver(3U, true);
-        kedua_enable_can_transceiver(4U, true);
-      }
-      break;
-    default:
-      break;
+    kedua_enable_can_transceiver(2U, true);
+    kedua_enable_can_transceiver((harness.status == HARNESS_STATUS_FLIPPED) ? 4U : 3U, true);
   }
 }
 
